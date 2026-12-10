@@ -1,5 +1,6 @@
 ﻿# FAFE Laundry Tracker: ruang kerja tim
 
+Repo ini menyatukan dokumen proyek dan kedua repo kode dalam satu folder kerja.
 
 | Folder | Isi |
 |---|---|
@@ -12,6 +13,7 @@
 git clone --recurse-submodules https://github.com/Afahmisan/laundry-tracker.git
 cd laundry-tracker
 ```
+Buka folder `laundry-tracker` ini di editor, supaya `docs/`, `backend/`, dan `frontend/` terlihat sekaligus.
 
 Cara menjalankan backend dan frontend ada di README masing-masing.
 
