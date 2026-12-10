@@ -103,8 +103,8 @@ Kapasitas ditetapkan tim di Sprint Planning, bukan oleh PM. Isi jam fokus nyata 
 
 ## Di mana status dicatat
 
-Satu tempat untuk status task: **GitHub Projects**, kolom `Todo`, `In progress`, `Blocked`, `Review`, `Done`. Pindahkan kartu sendiri saat status berubah.
-Google Sheets dipakai untuk ringkasan, kontribusi, dan hasil uji. PM menyalin status dari board ke sheet *02 Task Tracker* sekali sehari setelah Daily Scrum, supaya tidak ada yang mengurus dua tracker.
+Satu tempat untuk status sprint: **Google Sheets FAFE Laundry FP Scrum**, sheet *Product Backlog* (status `To Do`, `In Progress`, `Blocked`, `In Review`, `Done`). PIC mengubah status itemnya sendiri dan mengisi *Waktu Done* saat selesai; sheet *Sprint 1*/*Sprint 2* (kapasitas, burndown) dan *Dashboard* menghitung sendiri. Catatan Daily Scrum masuk sheet *Daily Scrum*, hasil review dan retro masuk sheet *Review & Retro*.
+GitHub Issues tetap dipakai untuk detail teknis dan menautkan PR (`Closes #N`), tanpa board status kedua.
 
 ## Catatan review dan retro
 
