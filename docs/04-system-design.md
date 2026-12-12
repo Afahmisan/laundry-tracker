@@ -1,6 +1,6 @@
 # Phase 4: System Design: Laundry Tracker
 
-**Status:** v0.1 · **Tanggal:** 2026-12-10
+**Status:** v0.2 (12 Des: tahap packing dan status per bagian, D-16, D-17) · **Tanggal:** 2026-12-10
 **Rujukan:** BR-xx, FR-xx, dan US-xx ada di [02-product-requirements.md](02-product-requirements.md). Alur dan kasus error ada di [03-business-process.md](03-business-process.md).
 Dokumen ini adalah **kontrak implementasi**. Jika kode harus menyimpang dari dokumen, ubah dokumennya dulu.
 
@@ -49,7 +49,7 @@ laundry-tracker-backend/
     ├── app.js · server.js
     ├── lib/        prisma.js · errors.js · time.js (WIB)
     ├── middleware/ auth.js · error-handler.js · validate.js
-    ├── domain/     order-flow.js   ← nextStatus, handover target (fungsi murni)
+    ├── domain/     order-flow.js   ← rute, bagian nota, status nota, allowedActions (fungsi murni) · pricing.js
     ├── services/   order.service.js · payment.service.js · dashboard.service.js …
     └── routes/     auth · customers · services · orders · payments · billing · dashboard · options · public
 
@@ -99,6 +99,7 @@ erDiagram
         int price "rupiah"
         bool needsWash
         bool needsIron
+        bool needsPacking
         bool active
     }
     Order {
@@ -110,6 +111,7 @@ erDiagram
         HandoverMethod handoverMethod
         bool needsWash "turunan dari item"
         bool needsIron "turunan dari item"
+        bool needsPacking "turunan dari item"
         int total "rupiah"
         datetime estimatedDoneAt
         datetime handedOverAt "nullable"
@@ -124,6 +126,10 @@ erDiagram
         string serviceName "snapshot"
         Unit unit "snapshot"
         int unitPrice "snapshot"
+        OrderStatus status "status bagian"
+        bool needsWash "snapshot"
+        bool needsIron "snapshot"
+        bool needsPacking "snapshot"
         decimal quantity
         int subtotal
     }
@@ -174,7 +180,8 @@ erDiagram
 | **Uang = `Int` rupiah** | Rupiah tidak punya pecahan. Float menimbulkan selisih pembulatan. |
 | **`quantity` = `Decimal(6,2)`** | Berat bisa 2,5 kg. `subtotal = Math.round(unitPrice × quantity)` [ASUMSI: tanpa pembulatan berat ke atas atau minimum kg] |
 | **Snapshot** `serviceName`, `unit`, `unitPrice` di OrderItem | Perubahan harga dan nama tidak mengubah nota lama (BR-03) |
-| **`needsWash`/`needsIron` di Order** (diturunkan dari item saat simpan) | (1) Query tab antrean jadi `WHERE` sederhana dan ber-index. (2) Rute nota tidak berubah walau penanda layanan diubah pemilik di tengah proses. Aman karena item hanya bisa diubah selama DITERIMA, dan saat itu penanda dihitung ulang. |
+| **Penanda rute disalin ke OrderItem** (`needsWash`/`needsIron`/`needsPacking`, snapshot) | Rute tiap item tidak berubah walau pemilik mengubah penanda layanan di tengah proses. Order juga menyimpan gabungannya untuk rute ringkas di daftar. Aman karena item hanya bisa diubah selama semua bagian DITERIMA, dan saat itu penanda dihitung ulang. |
+| **Status per bagian disimpan di `OrderItem.status`** (D-17) | Item dengan rute sama membentuk satu bagian dan selalu berpindah bersama. Tidak perlu tabel bagian terpisah: bagian dihitung dari item (`partsOf`). `Order.status` = bagian paling lambat (`orderStatusOf`), ditulis ulang dalam transaksi yang sama, sehingga filter, dashboard, dan daftar tetap memakai satu kolom. |
 | `@@unique([orderId, serviceId])` | Satu layanan satu baris per nota. Jika ditambah lagi di UI, jumlahnya digabung. |
 | Status bayar **dibaca dari Order**, bukan dari tipe pelanggan | Nota final + BELUM_LUNAS = pasti tagihan bulanan. Jika pelanggan diubah dari BULANAN ke LANGSUNG, tunggakan lamanya tetap tertagih. |
 | Nomor nota = `Order.id`, ditampilkan `#123` | Tidak perlu tabel counter terpisah |
@@ -184,24 +191,68 @@ erDiagram
 
 ## 3. Skema Prisma
 
+Salinan dari `laundry-tracker-backend/prisma/schema.prisma` (sumber kebenaran ada di repo backend).
+
 ```prisma
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Neon: the app uses the pooled URL, migrations need the direct (non-pooler) one.
+  directUrl = env("DIRECT_URL")
 }
 
-enum Role           { OWNER STAFF }
-enum PaymentType    { LANGSUNG BULANAN }
-enum Unit           { KG PCS }
-enum OrderStatus    { DITERIMA DICUCI DISETRIKA SELESAI DIAMBIL DIANTAR }
-enum PaymentStatus  { BELUM_LUNAS LUNAS }
-enum HandoverMethod { AMBIL ANTAR }
-enum PaymentKind    { SERAH_TERIMA TAGIHAN_BULANAN }
-enum LogAction      { DIBUAT DIUBAH STATUS_MAJU DISERAHKAN DILUNASI DIHAPUS }
+enum Role {
+  OWNER
+  STAFF
+}
+
+enum PaymentType {
+  LANGSUNG
+  BULANAN
+}
+
+enum Unit {
+  KG
+  PCS
+}
+
+enum OrderStatus {
+  DITERIMA
+  DICUCI
+  DISETRIKA
+  DIKEMAS
+  SELESAI
+  DIAMBIL
+  DIANTAR
+}
+
+enum PaymentStatus {
+  BELUM_LUNAS
+  LUNAS
+}
+
+enum HandoverMethod {
+  AMBIL
+  ANTAR
+}
+
+enum PaymentKind {
+  SERAH_TERIMA
+  TAGIHAN_BULANAN
+}
+
+enum LogAction {
+  DIBUAT
+  DIUBAH
+  STATUS_MAJU
+  DISERAHKAN
+  DILUNASI
+  DIHAPUS
+}
 
 model User {
   id               Int        @id @default(autoincrement())
@@ -231,16 +282,17 @@ model Customer {
 }
 
 model Service {
-  id        Int         @id @default(autoincrement())
-  name      String      @unique
-  unit      Unit
-  price     Int // rupiah per unit
-  needsWash Boolean
-  needsIron Boolean
-  active    Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
-  items     OrderItem[]
+  id           Int         @id @default(autoincrement())
+  name         String      @unique
+  unit         Unit
+  price        Int // rupiah per unit
+  needsWash    Boolean
+  needsIron    Boolean
+  needsPacking Boolean     @default(false) // dikemas tersendiri jika tidak disetrika
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  items        OrderItem[]
 }
 
 model Order {
@@ -253,6 +305,7 @@ model Order {
   handoverMethod  HandoverMethod
   needsWash       Boolean
   needsIron       Boolean
+  needsPacking    Boolean        @default(false)
   total           Int
   estimatedDoneAt DateTime
   handedOverAt    DateTime?
@@ -271,16 +324,21 @@ model Order {
 }
 
 model OrderItem {
-  id          Int     @id @default(autoincrement())
-  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  orderId     Int
-  service     Service @relation(fields: [serviceId], references: [id])
-  serviceId   Int
-  serviceName String
-  unit        Unit
-  unitPrice   Int
-  quantity    Decimal @db.Decimal(6, 2)
-  subtotal    Int
+  id           Int         @id @default(autoincrement())
+  order        Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId      Int
+  service      Service     @relation(fields: [serviceId], references: [id])
+  serviceId    Int
+  serviceName  String // snapshot
+  unit         Unit // snapshot
+  unitPrice    Int // snapshot, rupiah
+  quantity     Decimal     @db.Decimal(6, 2)
+  subtotal     Int
+  // Bagian nota: item dengan rute sama dilanjutkan bersama.
+  status       OrderStatus @default(DITERIMA)
+  needsWash    Boolean     @default(false) // snapshot
+  needsIron    Boolean     @default(false) // snapshot
+  needsPacking Boolean     @default(false) // snapshot
 
   @@unique([orderId, serviceId])
 }
@@ -329,35 +387,118 @@ model OrderLog {
 ## 4. Logika Domain (Fungsi Murni)
 
 ```js
-// backend/src/domain/order-flow.js
+// laundry-tracker-backend/src/domain/order-flow.js
+// Aturan alur status nota (BR-01, BR-04). Fungsi murni: tanpa database,
+// supaya bisa diuji langsung dan menjadi satu-satunya sumber kebenaran.
+//
+// Satu nota bisa berisi beberapa "bagian". Bagian = kumpulan item dengan rute
+// yang sama, dan dilanjutkan bersama. Status nota = bagian yang paling lambat.
 const FINAL = ['DIAMBIL', 'DIANTAR'];
 
-// Rute nota diturunkan dari penanda yang tersimpan di Order (BR-01)
-export function nextStatus({ status, needsWash, needsIron }) {
-  switch (status) {
-    case 'DITERIMA':  return needsWash ? 'DICUCI' : 'DISETRIKA';
-    case 'DICUCI':    return needsIron ? 'DISETRIKA' : 'SELESAI';
-    case 'DISETRIKA': return 'SELESAI';
-    default:          return null; // SELESAI → pakai serah terima; final → tidak ada
-  }
+export const isFinal = (status) => FINAL.includes(status);
+
+// Urutan kemajuan, untuk mencari bagian yang paling lambat.
+const RANK = { DITERIMA: 0, DICUCI: 1, DISETRIKA: 2, DIKEMAS: 3, SELESAI: 4 };
+
+// Rute satu bagian (tanpa serah terima). Packing adalah tahap tersendiri setelah
+// cuci/setrika, untuk layanan yang ditandai pemilik (bisa dikerjakan divisi lain).
+export function partRoute({ needsWash, needsIron, needsPacking }) {
+  return [
+    'DITERIMA',
+    ...(needsWash ? ['DICUCI'] : []),
+    ...(needsIron ? ['DISETRIKA'] : []),
+    ...(needsPacking ? ['DIKEMAS'] : []),
+    'SELESAI',
+  ];
+}
+
+// Tahap berikutnya untuk tombol "Lanjut". null = tidak bisa dilanjutkan
+// (SELESAI memakai serah terima, status final tidak bisa berubah).
+export function nextStatus({ status, ...flags }) {
+  const route = partRoute(flags);
+  const i = route.indexOf(status);
+  return i >= 0 && i < route.length - 1 ? route[i + 1] : null;
 }
 
 export function handoverTarget({ handoverMethod }) {
   return handoverMethod === 'ANTAR' ? 'DIANTAR' : 'DIAMBIL';
 }
 
-// Rute lengkap, untuk langkah-langkah di halaman tracking (US-06)
-export function routeOf({ needsWash, needsIron, handoverMethod }) {
-  return ['DITERIMA',
+// Rute gabungan nota, untuk garis waktu di halaman detail dan tracking.
+export function routeOf({ needsWash, needsIron, needsPacking, handoverMethod }) {
+  return [
+    'DITERIMA',
     ...(needsWash ? ['DICUCI'] : []),
     ...(needsIron ? ['DISETRIKA'] : []),
-    'SELESAI', handoverTarget({ handoverMethod })];
+    ...(needsPacking ? ['DIKEMAS'] : []),
+    'SELESAI',
+    handoverTarget({ handoverMethod }),
+  ];
 }
 
-export const isFinal = (status) => FINAL.includes(status);
+// Penanda rute nota diturunkan dari layanan di dalamnya.
+export function flagsFromServices(services) {
+  return {
+    needsWash: services.some((s) => s.needsWash),
+    needsIron: services.some((s) => s.needsIron),
+    needsPacking: services.some((s) => s.needsPacking),
+  };
+}
+
+// Kelompokkan item menjadi bagian. Kunci bagian = rutenya, mis. "DITERIMA>DICUCI>DIKEMAS>SELESAI".
+// Item satu bagian selalu dilanjutkan bersama, jadi statusnya sama.
+export function partsOf(items) {
+  const parts = new Map();
+  for (const item of items) {
+    const route = partRoute(item);
+    const key = route.join('>');
+    if (!parts.has(key)) {
+      parts.set(key, { key, route, status: item.status, itemIds: [], names: [] });
+    }
+    const part = parts.get(key);
+    part.itemIds.push(item.id);
+    part.names.push(item.serviceName);
+    if (RANK[item.status] < RANK[part.status]) part.status = item.status;
+  }
+  return [...parts.values()].map(({ names, ...part }) => ({
+    ...part,
+    label: names.join(', '),
+    nextStatus: nextStatus({ ...flagsOfRoute(part.route), status: part.status }),
+  }));
+}
+
+function flagsOfRoute(route) {
+  return {
+    needsWash: route.includes('DICUCI'),
+    needsIron: route.includes('DISETRIKA'),
+    needsPacking: route.includes('DIKEMAS'),
+  };
+}
+
+// Status ringkas nota = bagian yang paling lambat.
+export function orderStatusOf(parts) {
+  return parts.reduce(
+    (slowest, p) => (RANK[p.status] < RANK[slowest] ? p.status : slowest),
+    parts[0].status,
+  );
+}
+
+// Tindakan yang diizinkan per status dan peran pengguna (docs/03 §1, docs/04 §6.5).
+// Ubah item dan hapus hanya selama semua bagian belum dikerjakan.
+export function allowedActions({ status, parts = [] }, role) {
+  if (isFinal(status)) return [];
+  if (status === 'SELESAI') return ['HANDOVER', 'CHANGE_HANDOVER'];
+  const untouched = status === 'DITERIMA' && parts.every((p) => p.status === 'DITERIMA');
+  return [
+    'ADVANCE',
+    ...(untouched ? ['EDIT_ITEMS'] : []),
+    'CHANGE_HANDOVER',
+    ...(untouched && role === 'OWNER' ? ['DELETE'] : []),
+  ];
+}
 ```
 
-API menyertakan `nextStatus` dan `allowedActions` di setiap respons nota. **Frontend tidak menghitung aturan sendiri**, cukup menampilkan tombol sesuai `allowedActions`.
+API menyertakan `route`, `parts` (tiap bagian: `key`, `label`, `itemIds`, `route`, `status`, `nextStatus`), `nextStatus` (hanya untuk nota satu bagian), dan `allowedActions` di setiap respons nota. **Frontend tidak menghitung aturan sendiri**, cukup menampilkan tombol sesuai `allowedActions`.
 
 ---
 
@@ -368,16 +509,24 @@ API menyertakan `nextStatus` dan `allowedActions` di setiap respons nota. **Fron
 **Pola rollback:** semua aksi multi-record memakai `prisma.$transaction(async (tx) => …)`. Error apa pun yang di-throw di dalam callback akan membatalkan **seluruh** isi transaksi.
 
 ### 5.1 Lanjut tahap (BR-01, BR-02)
+Lanjut tahap bekerja **per bagian** (D-17). Untuk nota satu bagian, `part` boleh dikosongkan.
 ```js
 await prisma.$transaction(async (tx) => {
-  const order = await tx.order.findUnique({ where: { id } });
-  if (!order) throw notFound('Nota tidak ditemukan');
-  const to = nextStatus(order);
-  if (order.status !== fromStatus) throw conflict('STATUS_CHANGED', 'Status sudah berubah');
-  if (!to) throw conflict('INVALID_TRANSITION', 'Nota ini tidak bisa dilanjutkan');
-  const { count } = await tx.order.updateMany({ where: { id, status: fromStatus }, data: { status: to } });
-  if (count !== 1) throw conflict('STATUS_CHANGED', 'Status sudah berubah');
-  await tx.orderLog.create({ data: { orderId: id, orderRef: id, userId, action: 'STATUS_MAJU', fromStatus, toStatus: to } });
+  const order = await lockOrder(tx, id);            // SELECT … FOR UPDATE + item
+  const parts = partsOf(order.items);
+  const part = partKey ? parts.find((p) => p.key === partKey) : parts.length === 1 ? parts[0] : null;
+  if (!part) throw badRequest('PART_REQUIRED', 'Pilih bagian nota yang mau dilanjutkan');
+  if (part.status !== fromStatus) throw conflict('STATUS_CHANGED', 'Status sudah berubah');
+  const to = part.nextStatus;
+  if (!to) throw conflict('INVALID_TRANSITION', 'Bagian ini tidak bisa dilanjutkan');
+  // CAS per item bagian: semua item harus masih di fromStatus
+  const { count } = await tx.orderItem.updateMany({ where: { id: { in: part.itemIds }, status: fromStatus }, data: { status: to } });
+  if (count !== part.itemIds.length) throw conflict('STATUS_CHANGED', 'Status sudah berubah');
+  // Status nota = bagian paling lambat
+  const orderTo = orderStatusOf(parts.map((p) => (p.key === part.key ? { ...p, status: to } : p)));
+  if (orderTo !== order.status) await tx.order.update({ where: { id }, data: { status: orderTo } });
+  await tx.orderLog.create({ data: { orderId: id, orderRef: id, userId, action: 'STATUS_MAJU', fromStatus, toStatus: to,
+    ...(parts.length > 1 && { detail: part.label }) } });   // nama bagian, untuk nota campur
 });
 ```
 
@@ -440,8 +589,8 @@ Pada 5.2 dan 5.3, **Payment dibuat sebelum** update bersyarat. Jika update gagal
 | Aksi | Record yang ditulis |
 |---|---|
 | Buat nota | Order + N OrderItem (nested create) + OrderLog `DIBUAT` |
-| Ubah nota (DITERIMA) | Hapus & buat ulang OrderItem + update Order (total, penanda) + OrderLog `DIUBAH`, dengan CAS `status = DITERIMA` |
-| Hapus nota (DITERIMA) | OrderLog `DIHAPUS` (orderId → null) + hapus Order (item ikut terhapus), dengan CAS `status = DITERIMA` |
+| Ubah nota (semua bagian DITERIMA) | Kunci baris nota, hapus & buat ulang OrderItem + update Order (total, penanda) + OrderLog `DIUBAH` |
+| Hapus nota (semua bagian DITERIMA) | OrderLog `DIHAPUS` (orderId → null) + hapus Order (item ikut terhapus), dengan CAS `status = DITERIMA` |
 
 ---
 
@@ -487,12 +636,12 @@ Layanan untuk dropdown diambil dari `GET /services?active=true`. Pelanggan diamb
 ### 6.5 Orders (endpoint daftar utama)
 | Method & path | Akses | Body / query | Catatan |
 |---|---|---|---|
-| `GET /orders` | login | **Cari:** `q` (nomor nota / nama / no. WA) · **Filter:** `status`, `paymentStatus`, `handoverMethod`, `paymentType`, `dateFrom`, `dateTo`, `queue` · **Urut:** `sortBy` = `createdAt`\|`estimatedDoneAt`\|`total`, `sortOrder` = `asc`\|`desc` · **Pagination:** `page`, `pageSize` | `queue`: `WASH` (DITERIMA ∧ needsWash) · `IRON` (DICUCI ∧ needsIron, atau DITERIMA ∧ ¬needsWash) · `DELIVER` (SELESAI ∧ ANTAR) · `PICKUP` (SELESAI ∧ AMBIL). Tab antrean memakai `sortBy=createdAt&sortOrder=asc`. |
+| `GET /orders` | login | **Cari:** `q` (nomor nota / nama / no. WA) · **Filter:** `status`, `paymentStatus`, `handoverMethod`, `paymentType`, `dateFrom`, `dateTo`, `queue` · **Urut:** `sortBy` = `createdAt`\|`estimatedDoneAt`\|`total`, `sortOrder` = `asc`\|`desc` · **Pagination:** `page`, `pageSize` | `queue` dihitung **per item** (nota masuk antrean jika ada item yang cocok): `WASH` (item DITERIMA ∧ needsWash) · `IRON` (item needsIron ∧ (DICUCI, atau DITERIMA ∧ ¬needsWash)) · `PACK` (item needsPacking ∧ (DISETRIKA, atau DICUCI ∧ ¬needsIron, atau DITERIMA ∧ ¬needsWash ∧ ¬needsIron)) · `DELIVER` (nota SELESAI ∧ ANTAR) · `PICKUP` (nota SELESAI ∧ AMBIL). Tab antrean memakai `sortBy=createdAt&sortOrder=asc`. |
 | `POST /orders` | login | `{ customerId*, handoverMethod*, items*: [{ serviceId, quantity }] }` | Server menghitung harga, total, penanda, token, dan estimasi. `201` + nota. |
-| `GET /orders/:id` | login | - | Nota + item + pelanggan + log + `nextStatus` + `allowedActions` |
-| `PATCH /orders/:id` | login | `{ items?, handoverMethod? }` | `items` hanya saat DITERIMA. `handoverMethod` sampai SELESAI. ANTAR tanpa alamat → `400 ADDRESS_REQUIRED`. |
-| `DELETE /orders/:id` | OWNER | - | Hanya DITERIMA → selain itu `409 ORDER_LOCKED` |
-| `POST /orders/:id/advance` | login | `{ fromStatus* }` | §5.1 → `200` + nota · `409 STATUS_CHANGED` / `INVALID_TRANSITION` |
+| `GET /orders/:id` | login | - | Nota + item + pelanggan + log + `route` + `parts` + `nextStatus` + `allowedActions` |
+| `PATCH /orders/:id` | login | `{ items?, handoverMethod? }` | `items` hanya saat semua bagian DITERIMA. `handoverMethod` sampai SELESAI. ANTAR tanpa alamat → `400 ADDRESS_REQUIRED`. |
+| `DELETE /orders/:id` | OWNER | - | Hanya saat semua bagian DITERIMA → selain itu `409 ORDER_LOCKED` |
+| `POST /orders/:id/advance` | login | `{ fromStatus*, part? }` | §5.1 → `200` + nota · `400 PART_REQUIRED` (nota campur tanpa `part`) · `409 STATUS_CHANGED` / `INVALID_TRANSITION` |
 | `POST /orders/:id/handover` | login | - | §5.2 → `200` + nota · `409 NOT_READY` |
 
 Contoh item di respons nota:
@@ -502,6 +651,9 @@ Contoh item di respons nota:
   "handoverMethod": "AMBIL", "total": 47000, "estimatedDoneAt": "2026-12-13T…",
   "customer": { "id": 5, "name": "Bu Ani", "phone": "6281234…", "paymentType": "LANGSUNG" },
   "items": [{ "serviceName": "Cuci + Setrika", "unit": "KG", "unitPrice": 7000, "quantity": 3, "subtotal": 21000 }],
+  "route": ["DITERIMA", "DICUCI", "DISETRIKA", "SELESAI", "DIAMBIL"],
+  "parts": [{ "key": "DITERIMA>DICUCI>DISETRIKA>SELESAI", "label": "Cuci + Setrika", "itemIds": [301], "status": "DICUCI",
+              "route": ["DITERIMA", "DICUCI", "DISETRIKA", "SELESAI"], "nextStatus": "DISETRIKA" }],
   "nextStatus": "DISETRIKA",
   "allowedActions": ["ADVANCE", "CHANGE_HANDOVER"]
 }
@@ -524,9 +676,9 @@ Jatuh tempo periode `YYYY-MM` = tanggal 10 bulan berikutnya (WIB) [ASUMSI A5].
 
 ```json
 {
-  "ordersByStatus": { "DITERIMA": 4, "DICUCI": 3, "DISETRIKA": 2, "SELESAI": 5, "DIAMBIL": 20, "DIANTAR": 6 },
+  "ordersByStatus": { "DITERIMA": 4, "DICUCI": 3, "DISETRIKA": 2, "DIKEMAS": 1, "SELESAI": 5, "DIAMBIL": 20, "DIANTAR": 6 },
   "ordersToday": 7,
-  "queues": { "WASH": 4, "IRON": 3, "DELIVER": 2, "PICKUP": 3 },
+  "queues": { "WASH": 4, "IRON": 3, "PACK": 1, "DELIVER": 2, "PICKUP": 3 },
   "money": { "receivedToday": 120000, "receivedInRange": 2450000, "unpaidMonthly": 830000, "overdueCustomers": 2 }
 }
 ```
@@ -535,7 +687,7 @@ Jatuh tempo periode `YYYY-MM` = tanggal 10 bulan berikutnya (WIB) [ASUMSI A5].
 - Frontend memanggil ulang setiap 30 detik, dan juga saat tab browser kembali aktif.
 
 ### 6.8 Public
-| `GET /public/orders/:token` | publik | - | `{ id, status, route, paymentStatus, handoverMethod, total, estimatedDoneAt, createdAt, items, customerName }` dengan nama **disamarkan** ("Ani W."). **Tanpa** alamat, nomor WA, dan log. `404` jika token salah. |
+| `GET /public/orders/:token` | publik | - | `{ id, status, route, parts, paymentStatus, handoverMethod, total, estimatedDoneAt, createdAt, items, customerName }` (`parts` hanya `label`, `route`, `status`) dengan nama **disamarkan** ("Ani W."). **Tanpa** alamat, nomor WA, dan log. `404` jika token salah. |
 |---|---|---|---|
 
 ---

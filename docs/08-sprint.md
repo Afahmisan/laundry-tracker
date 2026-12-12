@@ -1,6 +1,6 @@
 # Sprint Plan: Scrum-lite untuk 3,5 hari
 
-**Status:** v0.1 · 10 Des 2026 · disepakati di Sprint Planning Jumat 08.00
+**Status:** v0.2 · 12 Des 2026 (tambah #26 packing, catatan Sprint 2) · v0.1 disepakati di Sprint Planning Jumat 08.00
 **Rujukan:** issue dan pemilik di [05-development-plan.md](05-development-plan.md), keputusan di [06-decision-log.md](06-decision-log.md).
 
 ## Kenapa dua sprint, bukan satu sprint seminggu
@@ -55,8 +55,13 @@ Tes goal: bisa dicek (buat nota di HP lalu lihat di Prisma Studio), bernilai (in
 | 13 | 05-#21b | Halaman pengguna dan ganti password | Anggota 2 |
 | 14 | 05-#22 | Naskah uji + unit test | PM |
 | stretch | 05-#25 | Grafik pendapatan | Anggota 2 |
+| tambahan | 05-#26 | Tahap packing + status per bagian nota (D-16, D-17) | PM |
 
 Prioritas 1 sampai 11 adalah ketentuan wajib brief (alur status, transaksi, dashboard). Jika waktu habis, potong dari bawah: #25, simpan PDF di #18b, tombol ingatkan WA di #17, lalu #15 (tab antrean bisa diganti filter di daftar nota).
+
+**Perubahan scope Sabtu 12 Des (keputusan PM):** #26 masuk Sprint 2 setelah ditemukan kebutuhan bisnis tahap packing (D-16) dan nota campur (D-17). KPI staf dan branding per laundry ditolak dari scope (D-18, D-19).
+
+**Progres per Sabtu 12 Des malam:** #6, #8, #9, #10, #16b, dan #26 selesai di branch PM dan menunggu review PR. Migrasi packing sudah dijalankan di Neon, jadi setiap anggota perlu `git pull` lalu `npm install` / `npx prisma generate` setelah PR digabung.
 
 ## Kapasitas
 

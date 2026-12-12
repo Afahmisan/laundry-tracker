@@ -1,6 +1,6 @@
 # Phase 5: Development Planning: Laundry Tracker
 
-**Status:** v0.1 · **Tanggal:** 2026-12-10 (Kamis)
+**Status:** v0.2 (12 Des: alur nota PM selesai, tambahan #26 packing per bagian) · **Tanggal:** 2026-12-10 (Kamis)
 **Rujukan:** FR/BR ada di [02-product-requirements.md](02-product-requirements.md). Kontrak API dan skema ada di [04-system-design.md](04-system-design.md).
 **Batas waktu:** Demo Senin 14 Des 13.00 (localhost) · **Tim:** 3 orang · **Repo:** `laundry-tracker-backend`, `laundry-tracker-frontend`
 
@@ -46,26 +46,27 @@ Label: `be` (backend), `fe` (frontend), `must`/`should`/`could`. **Dep** = issue
 | 3 | Halaman login + RequireAuth + layout navigasi | fe | A2 | 1 | must | FR-22 · ✅ kerangka |
 | 4 | API pelanggan (CRUD + cari + pagination, normalisasi no. WA) | be | A3 | 2 | must | FR-01..03 |
 | 5 | API layanan (CRUD owner, nonaktifkan bila dipakai) + `/options` | be | A3 | 2 | must | FR-04, FR-05 |
-| 6 | API buat nota (hitung harga server, token, estimasi, log) | be | PM | 4, 5 | must | FR-06, BR-03, BR-13 |
+| 6 | API buat nota (hitung harga server, token, estimasi, log) | be | PM | 4, 5 | must | FR-06, BR-03, BR-13 · ✅ selesai (branch `feat/6-10-alur-nota`) |
 | 7 | API daftar nota: cari/filter/urut/pagination + `queue` | be | A3 | 6 | must | FR-08, FR-10 |
-| 8 | API detail/ubah/hapus nota + `allowedActions` | be | PM | 6 | must | FR-09, BR-08, BR-09 |
-| 9 | API lanjut tahap (CAS + log) | be | PM | 6 | must | FR-12, BR-01, BR-02 |
-| 10 | API serah terima + lunasi (**transaksi utama**) | be | PM | 9 | must | FR-14, BR-04..06 |
+| 8 | API detail/ubah/hapus nota + `allowedActions` | be | PM | 6 | must | FR-09, BR-08, BR-09 · ✅ selesai |
+| 9 | API lanjut tahap (CAS + log) | be | PM | 6 | must | FR-12, BR-01, BR-02 · ✅ selesai |
+| 10 | API serah terima + lunasi (**transaksi utama**) | be | PM | 9 | must | FR-14, BR-04..06 · ✅ selesai |
 | 11 | Halaman pelanggan (daftar, detail, form) | fe | A2 | 3, 4 | must | FR-01..03 |
 | 12 | Formulir nota baru (cari/daftar pelanggan, item, metode serah) + tombol WA | fe | A2 | 5, 6 | must | FR-06, FR-07 |
 | 13 | Halaman daftar nota (cari, filter dari `/options`, urut, pagination) | fe | A2 | 7 | must | FR-08 |
 | 14 | Halaman detail nota (tombol sesuai `allowedActions`, dialog serah terima, riwayat) | fe | A2 | 8, 9, 10 | must | FR-12..14 |
-| 15 | Halaman Kerja Hari Ini (tab Cuci/Setrika/Antar/Siap Diambil) | fe | A2 | 7, 9 | must | FR-10, FR-11 |
-| 16 | API tagihan bulanan (GET) + pelunasan (**transaksi**) | be | A3 (GET) + PM (POST) | 10 | must | FR-15, FR-16, BR-07, BR-11 |
+| 15 | Halaman Kerja Hari Ini (tab Cuci/Setrika/Packing/Antar/Siap Diambil) | fe | A2 | 7, 9 | must | FR-10, FR-11 |
+| 16 | API tagihan bulanan (GET) + pelunasan (**transaksi**) | be | A3 (GET) + PM (POST) | 10 | must | FR-15, FR-16, BR-07, BR-11 · ✅ GET (A3), POST + `GET /payments` (PM) |
 | 17 | Halaman tagihan + pelunasan (centang nota) + tombol ingatkan WA | fe | A2 | 16 | must/should | FR-15..17 |
 | 18 | API + halaman tracking publik `/t/:token` + simpan PDF | be+fe | A3 + A2 | 6 | must/should | FR-18, FR-19, BR-14 |
 | 19 | API dashboard (groupBy) + halaman dashboard polling 30 detik | be+fe | A3 + A2 | 7 | must | FR-20, FR-21 |
 | 20 | Halaman layanan (CRUD owner) | fe | A2 | 5 | must | FR-04 |
 | 21 | Ganti password oleh owner (`/users`, halaman `/pengguna`) | be+fe | A3 + A2 | 2 | must | FR-25 |
-| 22 | Unit test `order-flow.js` + naskah uji positif/negatif | be | PM | 9, 10 | must | §7 |
+| 22 | Unit test `order-flow.js` + naskah uji positif/negatif | be | PM | 9, 10 | must | §7 · unit test ✅ (24 lolos), uji API end-to-end ✅ di DB sementara, naskah uji UI belum |
 | 23 | README utama (analisis, ERD, cara jalan, kontribusi, screenshot, bukti uji) | be | PM + semua | 14–19 | must | Brief |
 | 24 | Deploy VPS (Nginx, PM2, Certbot, Neon, cron `pg_dump`) | be+fe | PM | 23 | should | Phase 4 §10 |
 | 25 | Grafik pendapatan | fe | A2 | 19 | could | FR-24 |
+| 26 | Tahap packing + status per bagian nota (skema, migrasi, API, Kerja Hari Ini, detail nota, tracking, form layanan) | be+fe | PM | 9 | must (keputusan PM 12 Des, D-16/D-17) | FR-04, FR-11, FR-12, FR-18 · ✅ selesai (branch `feat/6-10-alur-nota` + `feat/packing-per-bagian`), migrasi sudah di Neon |
 
 ---
 
@@ -139,15 +140,17 @@ flowchart LR
 |---|---|---|---|
 | **P1** | Alur berhasil (brief) | Pelanggan baru LANGSUNG → nota 3 kg Cuci+Setrika + 1 Bedcover → Lanjut ×3 → Serah terima | Status DIAMBIL, LUNAS, 1 Payment = total, 5 log. Data tetap ada setelah reload. |
 | **P2** | Cabang setrika saja | Nota hanya Setrika Saja → Lanjut | DITERIMA → DISETRIKA (melewati DICUCI) |
-| **P3** | Cabang cuci saja | Nota Sepatu + Boneka → Lanjut ×2 | DITERIMA → DICUCI → SELESAI |
+| **P3** | Cabang packing | Nota Sepatu + Boneka → Lanjut ×3 | DITERIMA → DICUCI → DIKEMAS → SELESAI |
+| **P3b** | Nota campur | 3 kg Cuci+Setrika + 1 Sepatu → lanjutkan tiap bagian | 2 bagian dengan rute sendiri. Status nota = bagian paling lambat. Serah terima baru muncul setelah kedua bagian SELESAI. Muncul di tab Setrika dan Packing. |
 | **P4** | Pelunasan bulanan sebagian | Pelanggan BULANAN 3 nota final → hapus centang 1 → Lunasi | 2 nota LUNAS, 1 Payment = jumlah 2 total, 1 nota tetap di tagihan |
-| **N1** | Ketuk ganda | Kirim `advance` dengan `fromStatus` lama | `409 STATUS_CHANGED`, status dan log tidak berubah |
+| **N1** | Ketuk ganda | Kirim `advance` dengan `fromStatus` lama (juga per bagian pada nota campur) | `409 STATUS_CHANGED`, status dan log tidak berubah |
 | **N2** | Serah terima sebelum selesai | `handover` saat DICUCI | `409 NOT_READY` |
 | **N3** | Serah terima dua kali (rollback) | `handover` dua kali pada nota yang sama | Request ke-2 `409`. **Jumlah baris Payment sama** sebelum dan sesudah request ke-2. |
 | **N4** | Lunasi ulang | `POST /payments` untuk nota yang sudah LUNAS | `409`, tidak ada Payment baru |
 | **N5** | Antar tanpa alamat | Nota ANTAR untuk pelanggan tanpa alamat | `400 ADDRESS_REQUIRED` |
 | **N6** | Validasi form | Nota tanpa item / berat 0 | `400 VALIDATION_ERROR` dengan `fields`, tampil di bawah input |
 | **N7** | Hak akses | Staf memanggil `DELETE /orders/:id` atau `/billing` | `403` |
-| **N8** | Hapus nota terkunci | Hapus nota berstatus DICUCI | `409 ORDER_LOCKED` |
+| **N8** | Hapus/ubah nota terkunci | Hapus nota berstatus DICUCI, atau ubah item nota campur yang salah satu bagiannya sudah dicuci | `409 ORDER_LOCKED` |
+| **N9** | Lanjut nota campur tanpa bagian | `advance` tanpa `part` | `400 PART_REQUIRED` |
 | **D1** | Dashboard cocok dengan data (brief) | Buat ≥11 nota (lebih dari 1 halaman) → bandingkan angka per status di dashboard dengan filter status di daftar nota (`totalItems`) | Angka sama, termasuk data di halaman 2 |
 | **D2** | Dashboard otomatis | Buka dashboard di PC, majukan nota dari HP | Angka berubah ≤30 detik tanpa reload |

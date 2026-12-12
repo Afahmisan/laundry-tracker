@@ -1,12 +1,14 @@
 # Phase 3: Business Process Modeling: Laundry Tracker
 
-**Status:** v0.1 · **Tanggal:** 2026-12-10
+**Status:** v0.2 (12 Des: tahap packing dan status per bagian, D-16, D-17) · **Tanggal:** 2026-12-10
 **Rujukan:** aturan bisnis (BR-xx), FR, dan US ada di [02-product-requirements.md](02-product-requirements.md). Dokumen ini hanya memodelkan alurnya.
 Semua diagram ditulis dalam **Mermaid**, jadi bisa langsung ditempel ke README GitHub dan akan dirender otomatis.
 
 ---
 
-## 1. State Transition Diagram (Status Nota)
+## 1. State Transition Diagram (Status Bagian Nota)
+
+Status berjalan **per bagian** (D-17): item dengan rute sama dalam satu nota membentuk satu bagian. Diagram di bawah berlaku untuk tiap bagian. Status nota = bagian yang paling lambat, dan serah terima baru bisa dilakukan setelah semua bagian `SELESAI`.
 
 ```mermaid
 stateDiagram-v2
@@ -15,15 +17,21 @@ stateDiagram-v2
 
     state cekCuci <<choice>>
     DITERIMA --> cekCuci : Lanjut
-    cekCuci --> DICUCI : ada item perlu cuci
-    cekCuci --> DISETRIKA : semua item "setrika saja"
+    cekCuci --> DICUCI : perlu cuci
+    cekCuci --> DISETRIKA : "setrika saja"
 
     state cekSetrika <<choice>>
     DICUCI --> cekSetrika : Lanjut
-    cekSetrika --> DISETRIKA : ada item perlu setrika
-    cekSetrika --> SELESAI : tidak ada item perlu setrika
+    cekSetrika --> DISETRIKA : perlu setrika
+    cekSetrika --> DIKEMAS : tanpa setrika, perlu packing
+    cekSetrika --> SELESAI : tanpa setrika & packing
 
-    DISETRIKA --> SELESAI : Lanjut
+    state cekKemas <<choice>>
+    DISETRIKA --> cekKemas : Lanjut
+    cekKemas --> DIKEMAS : perlu packing
+    cekKemas --> SELESAI : tanpa packing
+
+    DIKEMAS --> SELESAI : Lanjut
 
     state cekSerah <<choice>>
     SELESAI --> cekSerah : Serah terima
@@ -45,8 +53,11 @@ stateDiagram-v2
 | DITERIMA | ✅ | ❌ | ✅ | ✅ | ✅ pemilik | ❌ |
 | DICUCI | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | DISETRIKA | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| DIKEMAS | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | SELESAI | ❌ | ✅ | ❌ | ✅ | ❌ | ❌ |
 | DIAMBIL / DIANTAR | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ pemilik, jika BULANAN & BELUM_LUNAS |
+
+Kolom *Status* di atas adalah status nota (bagian paling lambat). Ubah isi nota dan hapus nota hanya boleh selama **semua** bagian masih DITERIMA. Lanjut tahap berlaku per bagian.
 
 Semua sel ❌ ditegakkan di backend (`409`), bukan hanya disembunyikan di UI.
 
@@ -110,7 +121,8 @@ Pemilik **mewarisi semua use case staf** (generalisasi). Garis ke use case staf 
 | Jam | Kegiatan [FAKTA] | Layar yang dipakai |
 |---|---|---|
 | Pagi | Bersih-bersih, mulai mencuci | Tab **Cuci** → "Lanjut: Dicuci" per nota yang masuk mesin |
-| Setelah bersih-bersih | Menyetrika | Tab **Setrika** → "Lanjut: Disetrika", lalu "Lanjut: Selesai" + Kirim WA |
+| Setelah bersih-bersih | Menyetrika | Tab **Setrika** → "Lanjut: Disetrika", lalu "Lanjut: Selesai" (atau "Lanjut: Dikemas" jika layanan perlu packing) + Kirim WA |
+| Setelah cuci/setrika | Mengemas karpet, sepatu, boneka, dan layanan lain yang ditandai packing | Tab **Packing** → "Lanjut: Dikemas", lalu "Lanjut: Selesai" |
 | Sepanjang hari | Menerima cucian baru | **Buat nota** |
 | 15.00 | Cuci berhenti, mulai mengantar | Tab **Antar** → serah terima per nota di lokasi pelanggan |
 | Kapan saja | Pelanggan datang mengambil | Tab **Siap Diambil** → serah terima |
@@ -150,20 +162,16 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A([POST lanjut tahap<br/>orderId, fromStatus]) --> B{Login & nota ada?}
+    A([POST lanjut tahap<br/>orderId, fromStatus, part?]) --> B{Login & nota ada?}
     B -- Tidak --> X1[401 / 404]
-    B -- Ya --> C{status DB == fromStatus?}
+    B -- Ya --> P{Bagian jelas?<br/>part dikirim, atau nota 1 bagian}
+    P -- Tidak --> X4[400 PART_REQUIRED]
+    P -- Ya --> C{status bagian di DB == fromStatus?}
     C -- Tidak --> X2[409 Status sudah berubah<br/>ketuk ganda / HP lain]
-    C -- Ya --> D{Status sekarang}
-    D -- DITERIMA --> E{Ada item needsWash?}
-    E -- Ya --> S1[next = DICUCI]
-    E -- Tidak --> S2[next = DISETRIKA]
-    D -- DICUCI --> F{Ada item needsIron?}
-    F -- Ya --> S2
-    F -- Tidak --> S3[next = SELESAI]
-    D -- DISETRIKA --> S3
-    D -- SELESAI / final --> X3[409 Gunakan serah terima /<br/>nota sudah selesai]
-    S1 & S2 & S3 --> T["Transaksi: UPDATE … WHERE status = fromStatus<br/>+ INSERT log"]
+    C -- Ya --> D["next = tahap berikut di rute bagian<br/>(cuci → setrika → kemas → selesai,<br/>sesuai penanda item)"]
+    D --> E{Ada tahap berikutnya?}
+    E -- Tidak --> X3[409 Gunakan serah terima /<br/>nota sudah selesai]
+    E -- Ya --> T["Transaksi: UPDATE item bagian … WHERE status = fromStatus<br/>+ hitung ulang status nota + INSERT log"]
     T --> U{Baris ter-update = 1?}
     U -- Tidak --> X2
     U -- Ya --> V[200 + nota terbaru]
@@ -220,7 +228,9 @@ flowchart TD
 |---|---|---|
 | **HP-1** | **Happy path utama** (skenario demo "alur berhasil") | Bu Ani (LANGSUNG) menitipkan 3 kg Cuci+Setrika + 1 Bedcover, metode AMBIL → DITERIMA → DICUCI → DISETRIKA → SELESAI (Kirim WA) → serah terima Rp X → DIAMBIL, LUNAS |
 | AF-1 | Cabang 1: hanya setrika | 2 kg Setrika Saja → DITERIMA → **DISETRIKA** → SELESAI |
-| AF-2 | Cabang 2: tanpa setrika | Sepatu + Boneka → DITERIMA → DICUCI → **SELESAI** |
+| AF-2 | Cabang 2: tanpa setrika | Cuci Lipat → DITERIMA → DICUCI → **SELESAI** |
+| AF-2b | Cabang packing | Sepatu + Boneka → DITERIMA → DICUCI → **DIKEMAS** → SELESAI |
+| AF-2c | Nota campur (dua bagian) | 3 kg Cuci+Setrika + 1 Sepatu → bagian pakaian DICUCI → DISETRIKA → SELESAI, bagian sepatu DICUCI → DIKEMAS → SELESAI. Tiap bagian dilanjutkan sendiri, nota SELESAI setelah keduanya selesai. |
 | AF-3 | Cabang 3: diantar | Metode ANTAR → muncul di tab Antar pukul 15.00 → **DIANTAR** |
 | AF-4 | Pelanggan bulanan | Kos Melati → serah terima → DIANTAR, **tetap BELUM_LUNAS** → pemilik melunasi di akhir bulan |
 | AF-5 | Pelunasan sebagian nota | Pemilik menghapus centang 1 dari 4 nota → 3 lunas, 1 tetap ditagih |
@@ -228,7 +238,7 @@ flowchart TD
 | AF-7 | Salah input | Nota masih DITERIMA → ubah item, atau pemilik menghapus nota |
 | AF-8 | Ganti metode serah | Pelanggan minta diantar saat nota DISETRIKA → ubah metode ke ANTAR (alamat wajib ada) |
 | AF-9 | Pelanggan tidak di rumah saat diantar [ASUMSI] | Staf **tidak** menekan serah terima → nota tetap SELESAI, diantar lagi besok. Tidak butuh status baru. |
-| AF-10 | Pelanggan cek status | Buka `/t/:token` → melihat langkah status sesuai rute notanya |
+| AF-10 | Pelanggan cek status | Buka `/t/:token` → melihat langkah status sesuai rute notanya (per bagian untuk nota campur) |
 
 ---
 
@@ -240,8 +250,9 @@ flowchart TD
 | E2 | No. WA sudah terdaftar | Unique constraint | `409` | "Nomor ini sudah terdaftar atas nama Bu Ani. Pakai pelanggan ini?" | Tidak berubah |
 | E3 | Ketuk ganda / HP lain sudah memajukan status | `fromStatus` ≠ DB | `409` | "Status sudah berubah, data dimuat ulang" + refresh otomatis | Hanya maju 1 tahap |
 | E4 | Lompat / mundur status | Tabel transisi | `409` | (Tombol tidak tampil. Pesan hanya muncul jika API dipanggil langsung) | Tidak berubah |
+| E4b | Lanjut tahap nota campur tanpa menyebut bagian | Kunci bagian (`part`) | `400 PART_REQUIRED` | (Tidak muncul di UI: setiap bagian punya tombol sendiri) "Pilih bagian nota yang mau dilanjutkan" | Tidak berubah |
 | E5 | Serah terima sebelum SELESAI / serah terima ganda | Status DB | `409` | "Cucian belum selesai" / "Cucian sudah diserahkan" | Tidak berubah |
-| E6 | Ubah item setelah DICUCI / hapus nota yang sudah diproses | Status DB | `409` | "Nota sudah diproses, tidak bisa diubah" | Tidak berubah |
+| E6 | Ubah item / hapus nota setelah salah satu bagian mulai diproses | Status DB | `409` | "Nota sudah diproses, tidak bisa diubah" | Tidak berubah |
 | E7 | Pelunasan berisi nota yang tidak valid | Validasi dalam transaksi | `409` + daftar nota | "Nota #123 sudah lunas" | **Rollback semua** |
 | E8 | Gagal di tengah transaksi (DB error) | Exception Prisma | `500` | "Gagal menyimpan, coba lagi. Data aman, tidak ada yang berubah." | **Rollback semua** |
 | E9 | ANTAR tanpa alamat | Data pelanggan | `400` | "Isi alamat pelanggan dulu untuk diantar" | Tidak berubah |

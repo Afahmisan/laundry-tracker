@@ -1,6 +1,6 @@
 # Phase 2: Product Requirements (PRD): Laundry Tracker
 
-**Status:** v0.1 · **Tanggal:** 2026-12-10 · **Demo:** Senin 14 Des 2026, 13.00 (localhost) · **Deploy:** Opsi A (VPS + domain `.my.id` + Neon), setelah alur inti stabil
+**Status:** v0.2 (12 Des: tahap packing dan status per bagian, D-16, D-17) · **Tanggal:** 2026-12-10 · **Demo:** Senin 14 Des 2026, 13.00 (localhost) · **Deploy:** Opsi A (VPS + domain `.my.id` + Neon), setelah alur inti stabil
 **Rujukan:** Masalah, persona, stakeholder, dan risiko ada di [01-product-discovery.md](01-product-discovery.md). Bagian tersebut tidak diulang di sini.
 **Label:** [FAKTA] = dari narasumber atau brief · [ASUMSI] = default yang boleh dikoreksi · [REKOMENDASI] = keputusan desain.
 
@@ -21,6 +21,7 @@ Kami membangun aplikasi web untuk laundry keluarga yang memberi **setiap nota sa
 | Layanan | Jenis jasa beserta satuan, harga, dan tahap yang dilewati | `Service` |
 | Nota | Satu kali penitipan cucian (induk) | `Order` |
 | Item nota | Satu baris layanan dalam nota: jumlah/berat × harga | `OrderItem` |
+| Bagian nota | Kumpulan item dalam satu nota yang rutenya sama, dikerjakan dan dilanjutkan bersama (mis. pakaian disetrika vs sepatu dikemas) | `parts` (dihitung dari `OrderItem`) |
 | Token | Kode acak untuk tautan tracking publik | `trackingToken` |
 | Metode serah | `AMBIL` (diambil sendiri) atau `ANTAR` (diantar staf) | `handoverMethod` |
 | Serah terima | Aksi menyerahkan cucian (status akhir *Diambil/Diantar*) | `handover` |
@@ -52,17 +53,17 @@ Karena aplikasi akan di-deploy, login wajib (lihat Phase 1, K6).
 
 ### 4.1 Data layanan yang menentukan rute
 
-Setiap `Service` punya dua penanda: `needsWash` dan `needsIron`. Seed awal [FAKTA untuk jenis, ASUMSI untuk harga]:
+Setiap `Service` punya tiga penanda: `needsWash`, `needsIron`, dan `needsPacking` (perlu dikemas sebagai tahap tersendiri, D-16). Packing tidak bergantung pada setrika: layanan yang disetrika juga boleh ditandai packing, karena kelak packing bisa dikerjakan divisi sendiri. Seed awal [FAKTA untuk jenis, ASUMSI untuk harga]:
 
-| Layanan | Satuan | needsWash | needsIron |
-|---|---|:-:|:-:|
-| Cuci + Setrika | KG | ✅ | ✅ |
-| Cuci Lipat | KG | ✅ | ❌ |
-| Setrika Saja | KG | ❌ | ✅ |
-| Bedcover | PCS | ✅ | ✅ |
-| Selimut | PCS | ✅ | ✅ |
-| Boneka | PCS | ✅ | ❌ |
-| Sepatu | PCS | ✅ | ❌ |
+| Layanan | Satuan | needsWash | needsIron | needsPacking |
+|---|---|:-:|:-:|:-:|
+| Cuci + Setrika | KG | ✅ | ✅ | ❌ |
+| Cuci Lipat | KG | ✅ | ❌ | ❌ |
+| Setrika Saja | KG | ❌ | ✅ | ❌ |
+| Bedcover | PCS | ✅ | ✅ | ❌ |
+| Selimut | PCS | ✅ | ✅ | ❌ |
+| Boneka | PCS | ✅ | ❌ | ✅ |
+| Sepatu | PCS | ✅ | ❌ | ✅ |
 | Karpet {Kecil, Sedang, Besar} × {Ringan, Sedang, Berat}, yaitu **9 baris layanan**, mis. "Karpet Besar – Kotor Berat" | PCS | ✅ | ❌ [ASUMSI] |
 
 > **Keputusan [REKOMENDASI]:** Harga karpet tergantung ukuran dan tingkat kotor [FAKTA]. Setiap kombinasi dijadikan **baris layanan tersendiri**, bukan tabel varian/biaya tambahan. Skema tidak berubah, staf cukup memilih satu baris, dan harga tetap tersimpan sebagai snapshot. Konsekuensinya, dropdown punya 9 baris karpet, sehingga UI memakai pencarian/kelompok "Karpet" agar tetap mudah dipilih.
@@ -82,20 +83,27 @@ Setiap `Service` punya dua penanda: `needsWash` dan `needsIron`. Seed awal [FAKT
 | Karpet Sedang (±3–4 m²): Ringan / Sedang / Berat | Rp60.000 / Rp75.000 / Rp90.000 | sda |
 | Karpet Besar (±5–6 m²): Ringan / Sedang / Berat | Rp100.000 / Rp125.000 / Rp150.000 | sda |
 
-Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu bernilai true).
+Karpet (9 baris) juga `needsPacking` ✅. Pemilik bisa mengubah ketiga penanda lewat FR-04.
+
+Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu bernilai true). `needsPacking` opsional.
 
 ### 4.2 Tabel transisi (ditegakkan di backend)
 
-`next(order)` dihitung dari **item yang tersimpan**. Nilai dari client tidak dipakai.
+Status dicatat **per bagian** (D-17). Item dengan rute sama membentuk satu bagian. Rute bagian = `DITERIMA` → `DICUCI` (jika cuci) → `DISETRIKA` (jika setrika) → `DIKEMAS` (jika packing) → `SELESAI`. Tahap berikutnya dihitung dari **penanda yang tersimpan di item** (snapshot saat nota dibuat). Nilai dari client tidak dipakai.
 
-| Dari | Ke | Syarat | Aksi |
+| Dari | Ke | Syarat (pada bagian) | Aksi |
 |---|---|---|---|
 | - | `DITERIMA` | Nota dibuat dengan ≥1 item | Buat nota |
-| `DITERIMA` | `DICUCI` | Ada item `needsWash` | Lanjut tahap |
-| `DITERIMA` | `DISETRIKA` | **Tidak ada** item `needsWash` | Lanjut tahap (cabang 1) |
-| `DICUCI` | `DISETRIKA` | Ada item `needsIron` | Lanjut tahap |
-| `DICUCI` | `SELESAI` | **Tidak ada** item `needsIron` | Lanjut tahap (cabang 2) |
-| `DISETRIKA` | `SELESAI` | - | Lanjut tahap |
+| `DITERIMA` | `DICUCI` | Bagian perlu cuci | Lanjut tahap |
+| `DITERIMA` | `DISETRIKA` | Bagian **tidak** perlu cuci, perlu setrika | Lanjut tahap (cabang 1) |
+| `DICUCI` | `DISETRIKA` | Bagian perlu setrika | Lanjut tahap |
+| `DICUCI` | `DIKEMAS` | Bagian tidak perlu setrika, perlu packing | Lanjut tahap (cabang 2) |
+| `DICUCI` | `SELESAI` | Bagian tidak perlu setrika dan packing | Lanjut tahap (cabang 2) |
+| `DISETRIKA` | `DIKEMAS` | Bagian perlu packing | Lanjut tahap |
+| `DISETRIKA` | `SELESAI` | Bagian tidak perlu packing | Lanjut tahap |
+| `DIKEMAS` | `SELESAI` | - | Lanjut tahap |
+
+Status **nota** = status bagian yang paling lambat. Nota baru `SELESAI` jika semua bagiannya `SELESAI`. Serah terima dan pembayaran tetap per nota.
 | `SELESAI` | `DIAMBIL` | `handoverMethod = AMBIL` | Serah terima (cabang 3) |
 | `SELESAI` | `DIANTAR` | `handoverMethod = ANTAR` | Serah terima (cabang 3) |
 
@@ -106,14 +114,14 @@ Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu 
 | ID | Aturan | Jenis (brief) | Label |
 |---|---|---|---|
 | **BR-01** | Status hanya boleh berpindah sesuai tabel 4.2. Request transisi lain ditolak `409`. | Batasi perpindahan status | REKOMENDASI |
-| **BR-02** | Request "lanjut tahap" wajib menyertakan `fromStatus` (status yang dilihat pengguna). Update hanya terjadi jika status di DB masih sama. Jika berbeda (ketuk ganda, dua HP), request ditolak `409` dan tidak ada yang berubah. | Cegah tindakan ganda | REKOMENDASI |
+| **BR-02** | Request "lanjut tahap" wajib menyertakan `fromStatus` (status yang dilihat pengguna) dan, untuk nota dengan lebih dari satu bagian, kunci bagian (`part`). Update hanya terjadi jika status di DB masih sama. Jika berbeda (ketuk ganda, dua HP), request ditolak `409` dan tidak ada yang berubah. | Cegah tindakan ganda | REKOMENDASI |
 | **BR-03** | Harga satuan dan subtotal **dihitung server** dari harga `Service` yang tersimpan, lalu disalin ke `OrderItem` (snapshot). Perubahan harga tidak memengaruhi nota lama. | Periksa berdasarkan data tersimpan | REKOMENDASI |
 | **BR-04** | Serah terima hanya boleh jika status = `SELESAI`. | Batasi perpindahan status | FAKTA |
 | **BR-05** | Pelanggan `LANGSUNG`: serah terima **sekaligus** melunasi nota. Status final, `paymentStatus = LUNAS`, record `Payment` (jumlah = total tersimpan), dan log dibuat dalam **satu transaksi DB**. Jika salah satu gagal, semuanya batal. Cucian tidak pernah diserahkan dalam keadaan belum lunas. | Transaksi + batas | FAKTA (aturan) / REKOMENDASI (mekanisme) |
 | **BR-06** | Pelanggan `BULANAN`: serah terima tidak melunasi. Nota **selalu** tetap `BELUM_LUNAS` dan masuk tagihan bulanan. Tidak ada opsi bayar tunai per nota. | - | FAKTA |
 | **BR-07** | Pelunasan bulanan oleh pemilik. Layar tagihan menampilkan semua nota BELUM_LUNAS milik pelanggan pada periode itu, **semuanya tercentang secara default** (lunasi sekaligus). Pemilik boleh menghapus centang beberapa nota (pembayaran sebagian nota). Request mengirim `orderIds`. Server memvalidasi **setiap** nota: milik pelanggan tersebut, pelanggan BULANAN, status final (sudah diserahkan), BELUM_LUNAS. Jika ada satu saja yang tidak valid, seluruh request ditolak `409`. Jika valid, dalam **satu transaksi**: semua nota → LUNAS, satu `Payment` (jumlah = Σ total tersimpan, bukan nilai dari client), dan log per nota. Pelunasan ulang ditolak karena nota sudah LUNAS. | Transaksi + cegah ganda + batas data tersimpan | FAKTA (cara bayar) / REKOMENDASI (mekanisme) |
-| **BR-08** | Isi nota (item, berat, metode serah) hanya boleh diubah selama status `DITERIMA`. Setelahnya ditolak `409`. Metode serah boleh diubah sampai sebelum serah terima. | Cegah tindakan bertentangan | ASUMSI |
-| **BR-09** | Nota hanya boleh dihapus selama `DITERIMA` (salah input), dan hanya oleh pemilik. | Cegah tindakan bertentangan | ASUMSI |
+| **BR-08** | Isi nota (item, berat, metode serah) hanya boleh diubah selama **semua bagian** masih `DITERIMA`. Setelahnya ditolak `409`. Metode serah boleh diubah sampai sebelum serah terima. | Cegah tindakan bertentangan | ASUMSI |
+| **BR-09** | Nota hanya boleh dihapus selama semua bagian masih `DITERIMA` (salah input), dan hanya oleh pemilik. | Cegah tindakan bertentangan | ASUMSI |
 | **BR-10** | Nota `LUNAS` tidak bisa dilunasi lagi. Nota final tidak bisa diubah statusnya. | Cegah tindakan ganda | REKOMENDASI |
 | **BR-11** | Tagihan bulanan **lewat tempo** jika hari ini > jatuh tempo periode dan masih ada nota BELUM_LUNAS. Pelanggan tetap dilayani dan hanya diingatkan lewat WA. | Batas berbasis data tersimpan (tanggal) | FAKTA (perlakuan) / ASUMSI (tanggal jatuh tempo: tgl 10 bulan berikutnya) |
 | **BR-12** | `ANTAR` hanya boleh dipilih jika pelanggan punya alamat tersimpan. | Periksa data tersimpan | REKOMENDASI |
@@ -134,7 +142,7 @@ Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu 
 | FR-02 | Daftarkan pelanggan baru: nama*, nomor WA*, alamat, tipe bayar* (default LANGSUNG). Nomor WA unik. | Must |
 | FR-03 | Lihat dan ubah pelanggan. Daftar pelanggan dengan pencarian dan pagination. | Must |
 | **Layanan** | | |
-| FR-04 | CRUD layanan oleh pemilik: nama, satuan (KG/PCS), harga, needsWash, needsIron, aktif. Layanan yang sudah dipakai di nota hanya bisa **dinonaktifkan**, tidak dihapus. | Must |
+| FR-04 | CRUD layanan oleh pemilik: nama, satuan (KG/PCS), harga, needsWash, needsIron, needsPacking, aktif. Layanan yang sudah dipakai di nota hanya bisa **dinonaktifkan**, tidak dihapus. | Must |
 | FR-05 | Dropdown dan pilihan layanan diambil dari API (hanya yang aktif) | Must |
 | **Nota** | | |
 | FR-06 | Buat nota: pilih pelanggan → tambah ≥1 item (layanan + berat/jumlah) → metode serah → simpan. Server menghitung total, token, dan estimasi. | Must |
@@ -143,8 +151,8 @@ Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu 
 | FR-09 | Ubah isi nota (BR-08), hapus nota (BR-09) | Must (CRUD) |
 | FR-10 | **Daftar nota** (endpoint utama) dengan: pencarian (kode nota, nama, nomor WA) · filter (status, status bayar, metode serah, tipe bayar, rentang tanggal) · urut (tanggal masuk, estimasi selesai, total) · pagination | Must (brief) |
 | **Operasional** | | |
-| FR-11 | Layar **Kerja Hari Ini** dengan 3 tab: *Cuci* (DITERIMA + perlu cuci), *Setrika* (DICUCI + perlu setrika, atau DITERIMA + setrika saja), *Antar* (SELESAI + ANTAR). Diurutkan dari yang paling lama masuk. Tab *Siap Diambil* (SELESAI + AMBIL). | Must |
-| FR-12 | Tombol satu ketuk **"Lanjut: <tahap berikutnya>"** di kartu nota (BR-01, BR-02) | Must |
+| FR-11 | Layar **Kerja Hari Ini** dengan tab per bagian nota: *Cuci* (DITERIMA + perlu cuci), *Setrika* (DICUCI + perlu setrika, atau DITERIMA + setrika saja), *Packing* (tahap sebelumnya selesai + perlu packing), *Antar* (SELESAI + ANTAR). Diurutkan dari yang paling lama masuk. Tab *Siap Diambil* (SELESAI + AMBIL). | Must |
+| FR-12 | Tombol satu ketuk **"Lanjut: <tahap berikutnya>"** di kartu nota (BR-01, BR-02). Nota campur punya satu tombol per bagian. | Must |
 | FR-13 | Saat nota menjadi SELESAI, tampilkan tombol "Kirim WA: cucian selesai" | Must |
 | FR-14 | Serah terima dengan dialog konfirmasi yang menampilkan total yang harus dibayar (LANGSUNG). BR-04 s.d. BR-06. | Must |
 | **Tagihan** | | |
@@ -152,7 +160,7 @@ Validasi: setiap layanan harus `needsWash` atau `needsIron` (minimal salah satu 
 | FR-16 | Lunasi tagihan bulanan (BR-07) | Must |
 | FR-17 | Tombol "Ingatkan via WA" pada tagihan lewat tempo | Should |
 | **Publik** | | |
-| FR-18 | Halaman `/t/:token` (tanpa login): status visual (langkah-langkah), rincian item, total, status bayar, estimasi selesai | Must |
+| FR-18 | Halaman `/t/:token` (tanpa login): status visual (langkah-langkah, per bagian untuk nota campur), rincian item, total, status bayar, estimasi selesai | Must |
 | FR-19 | Tombol "Simpan PDF" di halaman token (cetak browser) | Should |
 | **Dashboard** | | |
 | FR-20 | Dashboard: jumlah nota per status, nota masuk hari ini, uang diterima hari ini dan bulan ini, total tagihan belum lunas, jumlah pelanggan lewat tempo. Filter rentang tanggal. **Angka dihitung dari seluruh data (agregasi di DB), bukan dari halaman daftar.** | Must (brief) |
@@ -236,7 +244,7 @@ Sebagai pemilik, saya ingin melunasi semua nota bulanan pelanggan dalam satu aks
 | **Must** | FR-01 s.d. FR-16, FR-18, FR-20 s.d. FR-23 · ERD · migrasi · seed · README · bukti uji |
 | **Should** | FR-17 pengingat WA · FR-19 simpan PDF · deploy VPS |
 | **Could** | FR-24 grafik pendapatan |
-| **Won't** | WA otomatis/API · lampiran PDF via WA · booking antar/jemput · pelacakan kurir · pengeluaran · multi-cabang · pembatalan nota setelah diproses · pembayaran sebagian/cicilan · notifikasi push |
+| **Won't** | WA otomatis/API · lampiran PDF via WA · booking antar/jemput · pelacakan kurir · pengeluaran · multi-cabang · pembatalan nota setelah diproses · pembayaran sebagian/cicilan · notifikasi push · laporan kinerja/KPI staf (D-18) · profil usaha dan branding per laundry (D-19) |
 
 **Alasan pemotongan:** Waktu ±3,5 hari dengan 3 orang. Semua item **Won't** butuh integrasi eksternal atau aturan bisnis baru yang belum dikonfirmasi, dan tidak menambah poin rubrik.
 
